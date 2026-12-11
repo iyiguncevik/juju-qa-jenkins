@@ -508,9 +508,9 @@
 
 # Decide whether the image job builds jujud-operator as a chiselled rock
 # or through the legacy Docker path, by inspecting the unpacked source
-# payload; the decision is injected as OPERATOR_ROCK_ENABLED. A rock
-# definition without valid build metadata fails before any rock build
-# starts.
+# payload; the decision is injected as OPERATOR_ROCK_ENABLED. A root rock
+# definition without a valid materialised .juju-build-info record fails
+# before any rock build starts.
 # Expected pre-requisites:
 # - get-s3-source-payload has been called before this builder.
 - builder:

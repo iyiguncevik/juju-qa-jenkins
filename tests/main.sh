@@ -22,7 +22,8 @@ TEST_NAMES="test_smoke \
             test_static_analysis \
             test_tics \
             test_coverage_upload_suite \
-            test_operator_rock_promotion"
+            test_operator_rock_promotion \
+            test_operator_rock_source"
 
 show_help() {
     echo ""

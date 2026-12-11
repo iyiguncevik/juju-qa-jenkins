@@ -109,21 +109,26 @@ INTEGRATION_COVERAGE_COLLECT_URL=${INTEGRATION_COVERAGE_COLLECT_URL:-}
 UNIT_COVERAGE_COLLECT_URL=${UNIT_COVERAGE_COLLECT_URL:-}
 EOF
 
-# Stamp the identity of this source into the tarball for the rock build:
-# the Rockcraft build runs in a managed LXD instance that does not see
-# Jenkins environment variables, and the tarball omits .git, so
-# rocks/jujud-operator/.ci-build-info is the only way the rock — and the
-# promotion job — can learn which commit and version it was built from.
-# The definition alone is not sufficient: older Juju revisions already have
-# a rockcraft.yaml, but their inline Rockcraft build ignores this metadata and
-# emits an unnumbered archive. build.sh plus the explicit rockcraft hook are
-# the source-controlled capability introduced with the CI metadata contract.
-rock_dir="${full_path}/rocks/jujud-operator"
-rock_build_hook="bash \"\${CRAFT_PART_SRC}/rocks/jujud-operator/build.sh\""
-if [ -f "${rock_dir}/rockcraft.yaml" ] \
-    && [ -x "${rock_dir}/build.sh" ] \
-    && grep -qF "${rock_build_hook}" "${rock_dir}/rockcraft.yaml"; then
-    cat > "${rock_dir}/.ci-build-info" <<EOF
+# The tarball must never embed the generated build-info record: a tarball
+# cannot contain its own final digest, and the consumer must verify the
+# archive bytes against the sidecar before extraction.
+tar cfJ "${JUJU_SRC_TARBALL}" \
+    --exclude .git --exclude .bzr --exclude .hg \
+    --exclude .juju-build-info \
+    -C "${GOPATH}" ./
+
+# Stamp the identity of this source for the rock build. The Rockcraft build
+# runs in a managed LXD instance that does not see Jenkins environment
+# variables, and the tarball omits .git, so a rock-capable source needs the
+# generated .juju-build-info record to learn which commit and version it was
+# built from. The record travels as an S3 sidecar next to the tarball, never
+# inside it. A source without the root rockcraft.yaml is legacy: it gets no
+# sidecar and keeps the retained Docker image path.
+if [ -f "${full_path}/rockcraft.yaml" ]; then
+    SOURCE_PAYLOAD_SHA256=$(sha256sum "${WORKSPACE}/${JUJU_SRC_TARBALL}" | cut -d ' ' -f1)
+    echo "SOURCE_PAYLOAD_SHA256=${SOURCE_PAYLOAD_SHA256}" >> "${PROPS_PATH}"
+    cat > "${WORKSPACE}/.juju-build-info" <<EOF
+FORMAT_VERSION=1
 GIT_COMMIT=${GIT_COMMIT}
 SHORT_GIT_COMMIT=${SHORT_GIT_COMMIT}
 JUJU_BUILD_NUMBER=${JUJU_BUILD_NUMBER}
@@ -131,13 +136,10 @@ JUJU_VERSION=${JUJU_VERSION}
 JUJU_GOMOD_MODE=${JUJU_GOMOD_MODE}
 PULL_OCI_REGISTRY=public.ecr.aws/jujuqabot/build-${SHORT_GIT_COMMIT}
 GIT_TREE_STATE=archive
+SOURCE_PAYLOAD_SHA256=${SOURCE_PAYLOAD_SHA256}
 EOF
-    echo "Rock-enabled source: generated rocks/jujud-operator/.ci-build-info"
-    cat "${rock_dir}/.ci-build-info"
-elif [ -f "${rock_dir}/rockcraft.yaml" ]; then
-    echo "Rock definition lacks CI build-metadata support; keeping the legacy operator-image path"
+    echo "Rock-enabled source: generated the .juju-build-info sidecar for ${JUJU_SRC_TARBALL}"
+    cat "${WORKSPACE}/.juju-build-info"
+else
+    echo "No root rock definition; keeping the legacy operator-image path without a build-info sidecar"
 fi
-
-tar cfJ "${JUJU_SRC_TARBALL}" \
-    --exclude .git --exclude .bzr --exclude .hg \
-    -C "${GOPATH}" ./

@@ -30,6 +30,23 @@ require_digest "${VERIFIED_OPERATOR_ROCK_DIGEST:-}" "VERIFIED_OPERATOR_ROCK_DIGE
 [ "${VERIFIED_OPERATOR_ROCK_JUJU_VERSION:-}" = "${JUJU_VERSION:-}" ] \
     || rock_fail "runtime-verified rock version disagrees with the source payload"
 
+# The promotion runs in the same workspace that detected and verified the
+# source: the root rock definition and the materialised build-info record
+# must still agree with the payload identity promoted here.
+if [ -z "${JUJU_SRC_PATH:-}" ]; then
+    rock_fail "JUJU_SRC_PATH is not set; run get-s3-source-payload first"
+fi
+rock_definition="${JUJU_SRC_PATH}/rockcraft.yaml"
+rock_metadata="${JUJU_SRC_PATH}/.juju-build-info"
+[ -f "${rock_definition}" ] \
+    || rock_fail "missing ${rock_definition}; the workspace source is not rock-capable"
+[ -f "${rock_metadata}" ] \
+    || rock_fail "missing ${rock_metadata}; the source hand-off did not materialise the build-info record"
+grep -qx "GIT_COMMIT=${GIT_COMMIT}" "${rock_metadata}" \
+    || rock_fail "materialised build info GIT_COMMIT disagrees with the source payload"
+grep -qx "JUJU_VERSION=${JUJU_VERSION}" "${rock_metadata}" \
+    || rock_fail "materialised build info JUJU_VERSION disagrees with the source payload"
+
 if ! command -v jq >/dev/null 2>&1; then
     sudo apt-get install -y jq
 fi

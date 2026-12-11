@@ -27,8 +27,8 @@ require_hex7 "${SHORT_GIT_COMMIT:-}" "SHORT_GIT_COMMIT"
 [ "${GIT_COMMIT:-}" = "${EXPECTED_GIT_COMMIT}" ] \
     || rock_fail "source payload GIT_COMMIT disagrees with the parent job's expected full SHA"
 
-meta="${JUJU_SRC_PATH}/rocks/jujud-operator/.ci-build-info"
-[ -f "${meta}" ] || rock_fail "missing ${meta}; source does not support the numbered QA rock path"
+meta="${JUJU_SRC_PATH}/.juju-build-info"
+[ -f "${meta}" ] || rock_fail "missing ${meta}; the source hand-off did not materialise the build-info record"
 grep -qx "GIT_COMMIT=${GIT_COMMIT}" "${meta}" \
     || rock_fail "metadata GIT_COMMIT disagrees with the source payload"
 grep -qx "JUJU_VERSION=${JUJU_VERSION}" "${meta}" \
@@ -83,10 +83,30 @@ verify_image_runtime() {
         || rock_fail "${image}: jujud git tree state is not archive"
 }
 
+# The rock installs the exact validated record bytes at the portable path
+# selected by the Juju-side recipe. Comparing them here proves the archive
+# carries the same source identity the QA hand-off validated; this
+# supplements, and does not replace, the native jujud version check above.
+verify_portable_build_info() {
+    local image="$1" portable_file
+    portable_file="$(mktemp)"
+    if ! podman run --rm --pull=never --entrypoint /bin/sh "${image}" \
+            -c 'cat /usr/share/juju/operator-rock-build-info' >"${portable_file}"; then
+        rm -f "${portable_file}"
+        rock_fail "${image}: the portable build info /usr/share/juju/operator-rock-build-info is missing"
+    fi
+    if ! cmp -s "${portable_file}" "${meta}"; then
+        rm -f "${portable_file}"
+        rock_fail "${image}: portable build info differs from the materialised ${meta}"
+    fi
+    rm -f "${portable_file}"
+}
+
 verify_image_config "oci-archive:${archive}"
 podman image rm --force "${local_ref}" >/dev/null 2>&1 || true
 "${SKOPEO_BIN}" copy --preserve-digests "oci-archive:${archive}" "containers-storage:${local_ref}"
 verify_image_runtime "${local_ref}"
+verify_portable_build_info "${local_ref}"
 digest="$("${SKOPEO_BIN}" inspect "oci-archive:${archive}" | jq -r '.Digest')"
 require_digest "${digest}" "verified archive digest"
 

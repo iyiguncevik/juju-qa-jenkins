@@ -21,6 +21,7 @@ OPERATOR_ROCK_STAGING_TAG="qa-${OPERATOR_ROCK_VERSION}-${OPERATOR_ROCK_COMMIT}-a
 OPERATOR_ROCK_FINAL_TAG="${OPERATOR_ROCK_VERSION}"
 OPERATOR_ROCK_DIGEST_MAIN="sha256:$(printf '%064d' 0)"
 OPERATOR_ROCK_DIGEST_OTHER="sha256:$(printf '%064d' 1)"
+OPERATOR_ROCK_PAYLOAD_SHA256="$(printf '%064d' 2)"
 OPERATOR_ROCK_MEDIA_MANIFEST="application/vnd.oci.image.manifest.v1+json"
 OPERATOR_ROCK_MEDIA_LIST="application/vnd.oci.image.index.v1+json"
 
@@ -65,15 +66,16 @@ operator_rock_setup() {
   OPERATOR_ROCK_READY=1
 }
 
-# operator_rock_make_source <scenario>: fresh fake source tree with the
-# rock definition and the generated CI metadata under TEST_DIR/<scenario>/src,
-# plus a scratch run directory.
+# operator_rock_make_source <scenario>: fresh fake rock-capable source tree
+# with the root rockcraft.yaml and the materialised root .juju-build-info
+# record under TEST_DIR/<scenario>/src, plus a scratch run directory.
 operator_rock_make_source() {
   operator_rock_setup
-  mkdir -p "${TEST_DIR}/$1/src/rocks/jujud-operator" "${TEST_DIR}/$1/run"
+  mkdir -p "${TEST_DIR}/$1/src" "${TEST_DIR}/$1/run"
   printf '# minimal rockcraft definition for local testing\n' \
-    >"${TEST_DIR}/$1/src/rocks/jujud-operator/rockcraft.yaml"
+    >"${TEST_DIR}/$1/src/rockcraft.yaml"
   printf '%s\n' \
+    "FORMAT_VERSION=1" \
     "GIT_COMMIT=${OPERATOR_ROCK_COMMIT}" \
     "SHORT_GIT_COMMIT=${OPERATOR_ROCK_SHORT_COMMIT}" \
     "JUJU_BUILD_NUMBER=${OPERATOR_ROCK_BUILD_NUMBER}" \
@@ -81,7 +83,8 @@ operator_rock_make_source() {
     "JUJU_GOMOD_MODE=vendor" \
     "PULL_OCI_REGISTRY=${OPERATOR_ROCK_ACCOUNT}" \
     "GIT_TREE_STATE=archive" \
-    >"${TEST_DIR}/$1/src/rocks/jujud-operator/.ci-build-info"
+    "SOURCE_PAYLOAD_SHA256=${OPERATOR_ROCK_PAYLOAD_SHA256}" \
+    >"${TEST_DIR}/$1/src/.juju-build-info"
 }
 
 # operator_rock_seed_tag <scenario> <tag> <digest> <media-type> <architecture>
