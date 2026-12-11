@@ -117,6 +117,9 @@ operator_rock_run_promote() {
       export JUJU_VERSION="${OPERATOR_ROCK_VERSION}"
       export EXPECTED_GIT_COMMIT="${OPERATOR_ROCK_COMMIT}"
       export PUSH_OCI_REGISTRY="${OPERATOR_ROCK_ACCOUNT}"
+      export VERIFIED_OPERATOR_ROCK_DIGEST="${OPERATOR_ROCK_DIGEST_MAIN}"
+      export VERIFIED_OPERATOR_ROCK_GIT_COMMIT="${OPERATOR_ROCK_COMMIT}"
+      export VERIFIED_OPERATOR_ROCK_JUJU_VERSION="${OPERATOR_ROCK_VERSION}"
       export JUJU_SRC_PATH="${TEST_DIR}/${operator_rock_scenario}/src"
       # env (not a bare "$@" prefix) so that dash treats expanded
       # KEY=VALUE words as assignments rather than command names.
@@ -154,12 +157,12 @@ operator_rock_expect_ok() {
   echo "PASS: $1"
 }
 
-# A missing staging tag must fail before any mutation.
-test_promote_missing_staging() {
+# A missing runtime-verified digest must fail before any mutation.
+test_promote_missing_verified_digest() {
   operator_rock_make_source missing-staging
   operator_rock_run_promote missing-staging
   operator_rock_expect_fail "missing staging tag fails before mutation" \
-    "could not be inspected"
+    "manifest unknown"
 }
 
 # A staging manifest list is never acceptable for the QA tag.
@@ -216,6 +219,12 @@ test_promote_success() {
     exit 1
   fi
   echo "PASS: the digest-pinned copy was performed"
+  if ! grep -qF "preserve=1 docker://${OPERATOR_ROCK_ACCOUNT}/jujud-operator@${OPERATOR_ROCK_DIGEST_MAIN}" \
+    "${TEST_DIR}/promote-success/reg/copies.log"; then
+    echo "FAIL: promotion did not copy the verified digest with --preserve-digests" >&2
+    exit 1
+  fi
+  echo "PASS: promotion copies the verified digest with preservation enabled"
 }
 
 # An exact retry succeeds without mutation: the final tag already carries
@@ -280,6 +289,44 @@ test_promote_copy_mutation() {
   operator_rock_run_promote copy-mutated-digest FAKE_SKOPEO_MODE=corrupt-copy
   operator_rock_expect_fail "post-copy digest mutation is caught" \
     "promoted final tag digest"
+}
+
+# The mutable staging tag is deliberately different from the digest handed off
+# by the runtime verifier. Promotion must ignore that tag and publish only the
+# verified digest.
+test_promote_moved_staging_tag() {
+  operator_rock_make_source moved-staging-tag
+  operator_rock_seed_tag moved-staging-tag "verified-copy" \
+    "${OPERATOR_ROCK_DIGEST_MAIN}" "${OPERATOR_ROCK_MEDIA_MANIFEST}" amd64 \
+    "${OPERATOR_ROCK_VERSION}"
+  operator_rock_seed_tag moved-staging-tag "${OPERATOR_ROCK_STAGING_TAG}" \
+    "${OPERATOR_ROCK_DIGEST_OTHER}" "${OPERATOR_ROCK_MEDIA_MANIFEST}" amd64 \
+    "${OPERATOR_ROCK_VERSION}"
+  operator_rock_run_promote moved-staging-tag
+  operator_rock_expect_ok "moved staging tag cannot change promotion" "Promoted"
+  if ! jq -r '.Digest' "${TEST_DIR}/moved-staging-tag/reg/tags/${OPERATOR_ROCK_FINAL_TAG}.json" |
+    grep -qx "${OPERATOR_ROCK_DIGEST_MAIN}"; then
+    echo "FAIL: promotion used the mutable staging tag instead of the verified digest" >&2
+    exit 1
+  fi
+  echo "PASS: promotion ignores the moved staging tag"
+}
+
+# A destination that cannot preserve the digest must fail before it writes the
+# final tag; the post-copy readback remains covered separately above.
+test_promote_rejected_digest_conversion() {
+  operator_rock_make_source rejected-digest-conversion
+  operator_rock_seed_tag rejected-digest-conversion "${OPERATOR_ROCK_STAGING_TAG}" \
+    "${OPERATOR_ROCK_DIGEST_MAIN}" "${OPERATOR_ROCK_MEDIA_MANIFEST}" amd64 \
+    "${OPERATOR_ROCK_VERSION}"
+  operator_rock_run_promote rejected-digest-conversion FAKE_SKOPEO_MODE=reject-digest-conversion
+  operator_rock_expect_fail "digest conversion is rejected before final-tag write" \
+    "digest preservation rejected"
+  if [ -e "${TEST_DIR}/rejected-digest-conversion/reg/tags/${OPERATOR_ROCK_FINAL_TAG}.json" ]; then
+    echo "FAIL: rejected digest conversion created the final tag" >&2
+    exit 1
+  fi
+  echo "PASS: rejected digest conversion leaves no final tag"
 }
 
 # operator_rock_make_skopeo_stub writes the offline skopeo stub: a
@@ -365,14 +412,22 @@ inspect)
 copy)
     src=
     dst=
+    preserve=0
     for arg in "$@"; do
         case "$arg" in
+            --preserve-digests) preserve=1 ;;
             docker://*)
                 if [ -z "$src" ]; then src="$arg"; else dst="$arg"; fi
                 ;;
         esac
     done
     [ -n "$src" ] && [ -n "$dst" ] || die "copy needs a source and a destination reference"
+    if [ "$MODE" = reject-digest-conversion ] && [ "$preserve" != 1 ]; then
+        die "copy must use --preserve-digests"
+    fi
+    if [ "$MODE" = reject-digest-conversion ]; then
+        die "digest preservation rejected"
+    fi
     src_last="${src#docker://}"
     src_last="${src_last##*/}"
     case "$src_last" in
@@ -399,7 +454,7 @@ copy)
             && mv "$TAGS_DIR/$dst_tag.json.new" "$TAGS_DIR/$dst_tag.json"
     fi
     mkdir -p "$STATE_DIR"
-    echo "fake-skopeo: copied $src -> $dst" >> "$STATE_DIR/copies.log"
+    echo "fake-skopeo: copied preserve=$preserve $src -> $dst" >> "$STATE_DIR/copies.log"
     ;;
 *)
     usage
@@ -432,7 +487,7 @@ test_operator_rock_promotion() {
     # operator_rock_setup, which prepares the promote-script path and
     # the offline skopeo stub.
 
-    run "test_promote_missing_staging"
+    run "test_promote_missing_verified_digest"
     run "test_promote_staging_manifest_list"
     run "test_promote_staging_wrong_arch"
     run "test_promote_staging_wrong_version"
@@ -441,5 +496,7 @@ test_operator_rock_promotion() {
     run "test_promote_final_digest_conflict"
     run "test_promote_final_manifest_list"
     run "test_promote_copy_mutation"
+    run "test_promote_moved_staging_tag"
+    run "test_promote_rejected_digest_conversion"
   )
 }

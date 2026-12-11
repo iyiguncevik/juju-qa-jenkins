@@ -114,10 +114,16 @@ EOF
 # Jenkins environment variables, and the tarball omits .git, so
 # rocks/jujud-operator/.ci-build-info is the only way the rock — and the
 # promotion job — can learn which commit and version it was built from.
-# Written only for sources with the rock definition; legacy sources stay
-# on the retained Docker image path.
-if [ -f "${full_path}/rocks/jujud-operator/rockcraft.yaml" ]; then
-    cat > "${full_path}/rocks/jujud-operator/.ci-build-info" <<EOF
+# The definition alone is not sufficient: older Juju revisions already have
+# a rockcraft.yaml, but their inline Rockcraft build ignores this metadata and
+# emits an unnumbered archive. build.sh plus the explicit rockcraft hook are
+# the source-controlled capability introduced with the CI metadata contract.
+rock_dir="${full_path}/rocks/jujud-operator"
+rock_build_hook="bash \"\${CRAFT_PART_SRC}/rocks/jujud-operator/build.sh\""
+if [ -f "${rock_dir}/rockcraft.yaml" ] \
+    && [ -x "${rock_dir}/build.sh" ] \
+    && grep -qF "${rock_build_hook}" "${rock_dir}/rockcraft.yaml"; then
+    cat > "${rock_dir}/.ci-build-info" <<EOF
 GIT_COMMIT=${GIT_COMMIT}
 SHORT_GIT_COMMIT=${SHORT_GIT_COMMIT}
 JUJU_BUILD_NUMBER=${JUJU_BUILD_NUMBER}
@@ -127,7 +133,9 @@ PULL_OCI_REGISTRY=public.ecr.aws/jujuqabot/build-${SHORT_GIT_COMMIT}
 GIT_TREE_STATE=archive
 EOF
     echo "Rock-enabled source: generated rocks/jujud-operator/.ci-build-info"
-    cat "${full_path}/rocks/jujud-operator/.ci-build-info"
+    cat "${rock_dir}/.ci-build-info"
+elif [ -f "${rock_dir}/rockcraft.yaml" ]; then
+    echo "Rock definition lacks CI build-metadata support; keeping the legacy operator-image path"
 fi
 
 tar cfJ "${JUJU_SRC_TARBALL}" \

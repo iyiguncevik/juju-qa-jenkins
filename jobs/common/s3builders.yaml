@@ -171,6 +171,44 @@
           set -e
           rm -rf juju-src.properties
 
+# put-s3-operator-rock-archive transfers the native amd64 rock produced by
+# the credential-free binary build to the separate image publisher job. The
+# publisher validates the archive identity again before using ECR credentials.
+- builder:
+    name: put-s3-operator-rock-archive
+    builders:
+      - install-s3cmd
+      - get-s3-creds
+      - shell: |-
+          #!/bin/bash
+          set -eu
+
+          archive="${{BUILD_DIR}}/rocks/jujud-operator_${{JUJU_VERSION}}_amd64.rock"
+          if [ ! -f "$archive" ]; then
+              echo "operator rock archive is missing: $archive" >&2
+              exit 1
+          fi
+          s3cmd --config "$S3_CFG" put --no-progress "$archive" \
+              "s3://juju-qa-data/ci-run/build-${{SHORT_GIT_COMMIT}}/operator-rock/"
+
+# get-s3-operator-rock-archive retrieves the archive for the image publisher.
+# It deliberately has no dependency on the source Makefile; verification of
+# the downloaded archive happens before the job installs cloud credentials.
+- builder:
+    name: get-s3-operator-rock-archive
+    builders:
+      - install-s3cmd
+      - get-s3-creds
+      - shell: |-
+          #!/bin/bash
+          set -eu
+
+          archive="jujud-operator_${{JUJU_VERSION}}_amd64.rock"
+          mkdir -p "${{BUILD_DIR}}/rocks"
+          s3cmd --config "$S3_CFG" get --force --no-progress \
+              "s3://juju-qa-data/ci-run/build-${{SHORT_GIT_COMMIT}}/operator-rock/$archive" \
+              "${{BUILD_DIR}}/rocks/$archive"
+
 # get-s3-build-payload-packaging is a utility builder for fetching a list of
 # architecture builds for Juju. This builder will unpack the binaries into
 # seperate build directories for each architecture.
